@@ -1,0 +1,15 @@
+# Downloaded videos (keep the folder itself)
+downloads/*
+!downloads/.gitkeep
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets and local settings
+.env
+
+# macOS
+.DS_Store
+

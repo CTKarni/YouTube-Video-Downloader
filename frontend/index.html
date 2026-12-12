@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Video Downloader</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <main class="app">
+    <header class="app-header">
+      <h1>Video Downloader</h1>
+      <p class="tagline">Paste a YouTube link, choose a quality, and save the video.</p>
+    </header>
+
+    <form id="link-form" class="link-form" novalidate autocomplete="off">
+      <label class="visually-hidden" for="url-input">YouTube link</label>
+      <input id="url-input" class="link-input" type="text" inputmode="url" maxlength="2048" spellcheck="false" autocapitalize="off" placeholder="Paste a YouTube link" required>
+      <button id="fetch-button" class="button" type="submit">Get video</button>
+    </form>
+
+    <p id="message" class="message" role="status" aria-live="polite" hidden></p>
+
+    <section id="preview" class="card preview" aria-label="Video details" hidden>
+      <img id="thumbnail" class="thumbnail" alt="" width="320" height="180" referrerpolicy="no-referrer">
+      <div class="preview-text">
+        <h2 id="video-title" class="video-title"></h2>
+        <p id="video-duration" class="video-duration"></p>
+      </div>
+      <fieldset id="quality-fieldset" class="qualities">
+        <legend>Quality</legend>
+        <div id="quality-list" class="quality-list"></div>
+      </fieldset>
+      <button id="start-button" class="button" type="button" disabled>Start download</button>
+    </section>
+
+    <section id="progress" class="card progress" aria-label="Download progress" hidden>
+      <p id="progress-label" class="progress-label"></p>
+      <div class="progress-track">
+        <div id="progress-bar" class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Download progress"></div>
+      </div>
+      <div class="progress-actions">
+        <a id="save-link" class="button" href="#" hidden>Save video</a>
+        <button id="reset-button" class="button button-quiet" type="button" hidden>Download another</button>
+      </div>
+    </section>
+
+    <noscript><p class="message">This page needs JavaScript to work.</p></noscript>
+
+    <footer class="app-footer">
+      <p>Use this only for videos you own, videos with a Creative Commons license, or personal offline viewing. You are responsible for how you use it.</p>
+    </footer>
+  </main>
+</body>
+</html>
