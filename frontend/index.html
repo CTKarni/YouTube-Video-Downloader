@@ -34,6 +34,39 @@
         <legend>Quality</legend>
         <div id="quality-list" class="quality-list"></div>
       </fieldset>
+      <fieldset class="trim" id="trim-fieldset">
+        <legend class="trim-legend">Trim (optional)</legend>
+        <div class="trim-times">
+          <div class="trim-time" role="group" aria-label="Start time">
+            <span class="trim-label">Start</span>
+            <div class="trim-clock">
+              <input id="trim-start-h" class="trim-part" type="text" inputmode="numeric" maxlength="2" autocomplete="off" value="00" aria-label="Start hours">
+              <span class="trim-colon">:</span>
+              <input id="trim-start-m" class="trim-part" type="text" inputmode="numeric" maxlength="2" autocomplete="off" value="00" aria-label="Start minutes">
+              <span class="trim-colon">:</span>
+              <input id="trim-start-s" class="trim-part" type="text" inputmode="numeric" maxlength="2" autocomplete="off" value="00" aria-label="Start seconds">
+            </div>
+          </div>
+          <div class="trim-time" role="group" aria-label="End time">
+            <span class="trim-label">End</span>
+            <div class="trim-clock">
+              <input id="trim-end-h" class="trim-part" type="text" inputmode="numeric" maxlength="2" autocomplete="off" value="00" aria-label="End hours">
+              <span class="trim-colon">:</span>
+              <input id="trim-end-m" class="trim-part" type="text" inputmode="numeric" maxlength="2" autocomplete="off" value="00" aria-label="End minutes">
+              <span class="trim-colon">:</span>
+              <input id="trim-end-s" class="trim-part" type="text" inputmode="numeric" maxlength="2" autocomplete="off" value="00" aria-label="End seconds">
+            </div>
+          </div>
+        </div>
+        <div class="trim-slider">
+          <div class="trim-track"></div>
+          <div class="trim-fill" id="trim-fill"></div>
+          <input id="trim-range-start" class="trim-range" type="range" min="0" max="100" step="1" value="0" aria-label="Trim start slider">
+          <input id="trim-range-end" class="trim-range" type="range" min="0" max="100" step="1" value="100" aria-label="Trim end slider">
+        </div>
+        <p class="trim-length-row">Clip length: <span id="trim-length">00:00:00</span></p>
+        <p id="trim-hint" class="trim-hint">Drag the handles or type the times. Keep the full range to download the whole video.</p>
+      </fieldset>
       <button id="start-button" class="button" type="button" disabled>Start download</button>
     </section>
 

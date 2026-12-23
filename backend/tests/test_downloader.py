@@ -4,6 +4,7 @@ import pytest
 
 import app.downloader as dl
 from app.downloader import (
+    EXACT_CUTS,
     DownloadRefused,
     _find_output_file,
     build_info_response,
@@ -843,3 +844,273 @@ def test_run_download_never_raises_on_failures(tmp_path: Path) -> None:
         info_fetcher=fake_info,
         ydl_factory=make_ydl(big_file_behaviour),
     )
+
+
+# 29. run_download without a range omits download_ranges and force_keyframes_at_cuts
+def test_run_download_no_range_omits_clip_options(tmp_path: Path) -> None:
+    store = JobStore(downloads_dir=tmp_path, max_concurrent=5, clock=FakeClock())
+    job_id = store.create_job()
+    fake_cls = make_ydl()
+
+    run_download(store, job_id, URL, 360, info_fetcher=fake_info, ydl_factory=fake_cls)
+
+    progress = store.get_progress(job_id)
+    assert progress is not None
+    assert progress.status == "finished"
+    opts = fake_cls.created[0]
+    assert "download_ranges" not in opts
+    assert "force_keyframes_at_cuts" not in opts
+
+
+# 30. run_download with start and end sets download_ranges and force_keyframes_at_cuts
+def test_run_download_clip_range_options(tmp_path: Path) -> None:
+    store = JobStore(downloads_dir=tmp_path, max_concurrent=5, clock=FakeClock())
+    job_id = store.create_job()
+    fake_cls = make_ydl()
+
+    run_download(
+        store,
+        job_id,
+        URL,
+        360,
+        info_fetcher=fake_info,
+        ydl_factory=fake_cls,
+        start_seconds=10,
+        end_seconds=40,
+    )
+
+    progress = store.get_progress(job_id)
+    assert progress is not None
+    assert progress.status == "finished"
+    opts = fake_cls.created[0]
+    assert callable(opts["download_ranges"])
+    assert opts["download_ranges"]({}, None) == [{"start_time": 10, "end_time": 40}]
+    assert opts["force_keyframes_at_cuts"] is EXACT_CUTS
+
+
+# 31. run_download clamps an end time beyond the video duration
+def test_run_download_clamps_end_to_duration(tmp_path: Path) -> None:
+    store = JobStore(downloads_dir=tmp_path, max_concurrent=5, clock=FakeClock())
+    job_id = store.create_job()
+    fake_cls = make_ydl()
+
+    run_download(
+        store,
+        job_id,
+        URL,
+        360,
+        info_fetcher=fake_info,
+        ydl_factory=fake_cls,
+        start_seconds=10,
+        end_seconds=120,
+    )
+
+    progress = store.get_progress(job_id)
+    assert progress is not None
+    assert progress.status == "finished"
+    opts = fake_cls.created[0]
+    assert opts["download_ranges"]({}, None) == [{"start_time": 10, "end_time": 60}]
+
+
+# 32. run_download fails when start is greater than or equal to effective end
+@pytest.mark.parametrize(
+    ("start_seconds", "end_seconds"),
+    [
+        (40, 10),
+        (20, 20),
+        (60, None),
+        (70, 90),
+        (None, 0),
+        (-5, 10),
+    ],
+)
+def test_run_download_invalid_clip_range_fails(
+    tmp_path: Path, start_seconds: int | None, end_seconds: int | None
+) -> None:
+    store = JobStore(downloads_dir=tmp_path, max_concurrent=5, clock=FakeClock())
+    job_id = store.create_job()
+    fake_cls = make_ydl()
+
+    run_download(
+        store,
+        job_id,
+        URL,
+        360,
+        info_fetcher=fake_info,
+        ydl_factory=fake_cls,
+        start_seconds=start_seconds,
+        end_seconds=end_seconds,
+    )
+
+    progress = store.get_progress(job_id)
+    assert progress is not None
+    assert progress.status == "failed"
+    assert progress.message == "The start time must be before the end time, and inside the video."
+    assert fake_cls.created == []
+
+
+# 33. run_download with only end_seconds starts the clip at 0
+def test_run_download_only_end_starts_at_zero(tmp_path: Path) -> None:
+    store = JobStore(downloads_dir=tmp_path, max_concurrent=5, clock=FakeClock())
+    job_id = store.create_job()
+    fake_cls = make_ydl()
+
+    run_download(
+        store,
+        job_id,
+        URL,
+        360,
+        info_fetcher=fake_info,
+        ydl_factory=fake_cls,
+        end_seconds=25,
+    )
+
+    progress = store.get_progress(job_id)
+    assert progress is not None
+    assert progress.status == "finished"
+    opts = fake_cls.created[0]
+    assert opts["download_ranges"]({}, None) == [{"start_time": 0, "end_time": 25}]
+
+
+# 34. run_download with only start_seconds ends the clip at the video duration
+def test_run_download_only_start_ends_at_duration(tmp_path: Path) -> None:
+    store = JobStore(downloads_dir=tmp_path, max_concurrent=5, clock=FakeClock())
+    job_id = store.create_job()
+    fake_cls = make_ydl()
+
+    run_download(
+        store,
+        job_id,
+        URL,
+        360,
+        info_fetcher=fake_info,
+        ydl_factory=fake_cls,
+        start_seconds=15,
+    )
+
+    progress = store.get_progress(job_id)
+    assert progress is not None
+    assert progress.status == "finished"
+    opts = fake_cls.created[0]
+    assert opts["download_ranges"]({}, None) == [{"start_time": 15, "end_time": 60}]
+
+
+# 35. run_download scales the size estimate for max_bytes checks on a clip
+def test_run_download_scales_estimate_for_max_bytes(tmp_path: Path) -> None:
+    store = JobStore(downloads_dir=tmp_path, max_concurrent=5, clock=FakeClock())
+
+    # Full video estimate is 1000, so a 30s clip of a 60s video estimates 500 bytes.
+    job_pass = store.create_job()
+    fake_cls_pass = make_ydl()
+    run_download(
+        store,
+        job_pass,
+        URL,
+        360,
+        max_bytes=600,
+        info_fetcher=fake_info,
+        ydl_factory=fake_cls_pass,
+        start_seconds=10,
+        end_seconds=40,
+    )
+    p_pass = store.get_progress(job_pass)
+    assert p_pass is not None
+    assert p_pass.status == "finished"
+
+    job_fail = store.create_job()
+    fake_cls_fail = make_ydl()
+    run_download(
+        store,
+        job_fail,
+        URL,
+        360,
+        max_bytes=400,
+        info_fetcher=fake_info,
+        ydl_factory=fake_cls_fail,
+        start_seconds=10,
+        end_seconds=40,
+    )
+    p_fail = store.get_progress(job_fail)
+    assert p_fail is not None
+    assert p_fail.status == "failed"
+    assert p_fail.message == "This quality is bigger than the file size limit."
+    assert fake_cls_fail.created == []
+
+
+# 36. run_download scales the size estimate for disk space checks on a clip
+def test_run_download_scales_estimate_for_disk_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FakeUsage:
+        free = 1500
+
+    monkeypatch.setattr(dl.shutil, "disk_usage", lambda _path: FakeUsage())
+    store = JobStore(downloads_dir=tmp_path, max_concurrent=5, clock=FakeClock())
+
+    job_full = store.create_job()
+    run_download(
+        store,
+        job_full,
+        URL,
+        360,
+        min_free_bytes=900,
+        info_fetcher=fake_info,
+        ydl_factory=make_ydl(),
+    )
+    p_full = store.get_progress(job_full)
+    assert p_full is not None
+    assert p_full.status == "failed"
+    assert p_full.message == "Not enough free disk space."
+
+    job_clip = store.create_job()
+    run_download(
+        store,
+        job_clip,
+        URL,
+        360,
+        min_free_bytes=900,
+        info_fetcher=fake_info,
+        ydl_factory=make_ydl(),
+        start_seconds=10,
+        end_seconds=40,
+    )
+    p_clip = store.get_progress(job_clip)
+    assert p_clip is not None
+    assert p_clip.status == "finished"
+
+
+# 37. run_download scales the size estimate used to calculate clip progress percent
+def test_run_download_scales_estimate_for_progress(tmp_path: Path) -> None:
+    store = JobStore(downloads_dir=tmp_path, max_concurrent=5, clock=FakeClock())
+    job_id = store.create_job()
+    snapshots = []
+
+    def behaviour(ydl: object, urls: list[str]) -> None:
+        for hook in ydl.opts["progress_hooks"]:
+            hook(
+                {
+                    "status": "downloading",
+                    "filename": "a.f1",
+                    "downloaded_bytes": 250,
+                    "total_bytes": 1000,
+                }
+            )
+        snapshots.append(store.get_progress(job_id))
+        (Path(ydl.opts["paths"]["home"]) / "aqz-KE-bpKQ.mkv").write_bytes(b"x" * 10)
+
+    fake_cls = make_ydl(behaviour)
+    run_download(
+        store,
+        job_id,
+        URL,
+        360,
+        info_fetcher=fake_info,
+        ydl_factory=fake_cls,
+        start_seconds=10,
+        end_seconds=40,
+    )
+
+    assert len(snapshots) == 1
+    assert snapshots[0] is not None
+    assert snapshots[0].status == "downloading"
+    assert snapshots[0].percent == 50.0

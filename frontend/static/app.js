@@ -25,6 +25,21 @@
   const videoTitleEl = document.getElementById("video-title");
   const videoDurationEl = document.getElementById("video-duration");
   const qualityListEl = document.getElementById("quality-list");
+  const trimStartH = document.getElementById("trim-start-h");
+  const trimStartM = document.getElementById("trim-start-m");
+  const trimStartS = document.getElementById("trim-start-s");
+  const trimEndH = document.getElementById("trim-end-h");
+  const trimEndM = document.getElementById("trim-end-m");
+  const trimEndS = document.getElementById("trim-end-s");
+  const trimRangeStart = document.getElementById("trim-range-start");
+  const trimRangeEnd = document.getElementById("trim-range-end");
+  const trimFillEl = document.getElementById("trim-fill");
+  const trimLengthEl = document.getElementById("trim-length");
+  const trimHintEl = document.getElementById("trim-hint");
+  const trimStartBoxes = [trimStartH, trimStartM, trimStartS];
+  const trimEndBoxes = [trimEndH, trimEndM, trimEndS];
+  const trimBoxes = [...trimStartBoxes, ...trimEndBoxes];
+  const trimControls = [...trimBoxes, trimRangeStart, trimRangeEnd];
   const startButton = document.getElementById("start-button");
   const progressEl = document.getElementById("progress");
   const progressLabelEl = document.getElementById("progress-label");
@@ -32,7 +47,13 @@
   const saveLinkEl = document.getElementById("save-link");
   const resetButton = document.getElementById("reset-button");
 
+  const defaultTrimHint = trimHintEl ? trimHintEl.textContent : "";
+  const TRIM_ADJUSTED_HINT = "The time was adjusted to fit inside the video.";
+
   let fetchedUrl = "";
+  let videoDuration = 0;
+  let startSec = 0;
+  let endSec = 0;
   let activeEventSource = null;
 
   // Show a status or error message in the banner.
@@ -127,6 +148,12 @@
   // Populate and reveal the video preview section from API metadata.
   function renderPreview(data) {
     videoTitleEl.textContent = typeof data.title === "string" ? data.title : "";
+    videoDuration =
+      typeof data.duration_seconds === "number" &&
+      Number.isFinite(data.duration_seconds) &&
+      data.duration_seconds >= 0
+        ? Math.floor(data.duration_seconds)
+        : 0;
     videoDurationEl.textContent = formatDuration(data.duration_seconds);
 
     if (typeof data.thumbnail_url === "string" && data.thumbnail_url.startsWith("https://")) {
@@ -143,6 +170,8 @@
     }
     qualityListEl.replaceChildren(fragment);
 
+    resetTrimState();
+    setTrimDisabled(videoDuration < 2);
     hideMessage();
     startButton.disabled = false;
     previewEl.hidden = false;
@@ -153,6 +182,163 @@
     for (const radio of qualityListEl.querySelectorAll('input[name="quality"]')) {
       radio.disabled = disabled;
     }
+  }
+
+  // Enable or disable all six trim boxes and both sliders.
+  function setTrimDisabled(disabled) {
+    for (const control of trimControls) {
+      control.disabled = disabled;
+    }
+  }
+
+  // Zero-pad a whole number to at least two digits.
+  function pad2(value) {
+    return String(value).padStart(2, "0");
+  }
+
+  // Split whole seconds into hours, minutes, and seconds.
+  function splitSeconds(totalSeconds) {
+    const total = Math.max(0, Math.floor(totalSeconds));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    return { hours, minutes, seconds };
+  }
+
+  // Format whole seconds as HH:MM:SS.
+  function formatClock(totalSeconds) {
+    const { hours, minutes, seconds } = splitSeconds(totalSeconds);
+    return `${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)}`;
+  }
+
+  // Show plain hint text under the trim controls without error styling.
+  function setTrimHint(text) {
+    trimHintEl.classList.remove("is-error");
+    trimHintEl.textContent = text;
+  }
+
+  // Sync the six boxes, both sliders, fill bar, and clip length from state.
+  function refreshTrim() {
+    const start = splitSeconds(startSec);
+    const end = splitSeconds(endSec);
+    trimStartH.value = pad2(start.hours);
+    trimStartM.value = pad2(start.minutes);
+    trimStartS.value = pad2(start.seconds);
+    trimEndH.value = pad2(end.hours);
+    trimEndM.value = pad2(end.minutes);
+    trimEndS.value = pad2(end.seconds);
+
+    trimRangeStart.value = String(startSec);
+    trimRangeEnd.value = String(endSec);
+
+    const leftPercent = videoDuration > 0 ? (startSec / videoDuration) * 100 : 0;
+    const widthPercent = videoDuration > 0 ? ((endSec - startSec) / videoDuration) * 100 : 0;
+    trimFillEl.style.left = `${leftPercent}%`;
+    trimFillEl.style.width = `${widthPercent}%`;
+    trimLengthEl.textContent = formatClock(endSec - startSec);
+  }
+
+  // Reset slider bounds, trim range, invalid styles, and hint text.
+  function resetTrimState() {
+    startSec = 0;
+    endSec = videoDuration;
+    trimRangeStart.min = "0";
+    trimRangeStart.max = String(videoDuration);
+    trimRangeStart.step = "1";
+    trimRangeEnd.min = "0";
+    trimRangeEnd.max = String(videoDuration);
+    trimRangeEnd.step = "1";
+    for (const box of trimBoxes) {
+      box.classList.remove("is-invalid");
+    }
+    setTrimHint(defaultTrimHint);
+    refreshTrim();
+  }
+
+  // Keep only digits while typing in a trim box.
+  function handleTrimBoxInput(event) {
+    const input = event.target;
+    const digitsOnly = input.value.replace(/[^0-9]/g, "");
+    if (input.value !== digitsOnly) {
+      input.value = digitsOnly;
+    }
+  }
+
+  // Read one trim box as a whole number, treating empty as 0.
+  function readBoxPart(input) {
+    const digits = input.value.replace(/[^0-9]/g, "");
+    return digits ? Number(digits) : 0;
+  }
+
+  // Turn the three boxes of one side into whole seconds.
+  function readTrimBoxSeconds(hoursEl, minutesEl, secondsEl) {
+    return readBoxPart(hoursEl) * 3600 + readBoxPart(minutesEl) * 60 + readBoxPart(secondsEl);
+  }
+
+  // Update startSec when the start slider moves.
+  function handleTrimStartSlider() {
+    if (videoDuration < 2) {
+      return;
+    }
+    let value = Number(trimRangeStart.value);
+    if (!Number.isFinite(value)) {
+      value = startSec;
+    }
+    if (value > endSec - 1) {
+      value = endSec - 1;
+      trimRangeStart.value = String(value);
+    }
+    if (value < 0) {
+      value = 0;
+      trimRangeStart.value = String(value);
+    }
+    startSec = value;
+    refreshTrim();
+  }
+
+  // Update endSec when the end slider moves.
+  function handleTrimEndSlider() {
+    if (videoDuration < 2) {
+      return;
+    }
+    let value = Number(trimRangeEnd.value);
+    if (!Number.isFinite(value)) {
+      value = endSec;
+    }
+    if (value < startSec + 1) {
+      value = startSec + 1;
+      trimRangeEnd.value = String(value);
+    }
+    if (value > videoDuration) {
+      value = videoDuration;
+      trimRangeEnd.value = String(value);
+    }
+    endSec = value;
+    refreshTrim();
+  }
+
+  // Apply and clamp the start boxes when the user leaves a box.
+  function handleTrimStartBoxChange() {
+    if (videoDuration < 2) {
+      return;
+    }
+    const raw = readTrimBoxSeconds(trimStartH, trimStartM, trimStartS);
+    const clamped = Math.max(0, Math.min(endSec - 1, raw));
+    startSec = clamped;
+    setTrimHint(clamped !== raw ? TRIM_ADJUSTED_HINT : defaultTrimHint);
+    refreshTrim();
+  }
+
+  // Apply and clamp the end boxes when the user leaves a box.
+  function handleTrimEndBoxChange() {
+    if (videoDuration < 2) {
+      return;
+    }
+    const raw = readTrimBoxSeconds(trimEndH, trimEndM, trimEndS);
+    const clamped = Math.max(startSec + 1, Math.min(videoDuration, raw));
+    endSec = clamped;
+    setTrimHint(clamped !== raw ? TRIM_ADJUSTED_HINT : defaultTrimHint);
+    refreshTrim();
   }
 
   // Close the active EventSource connection if one is open.
@@ -246,6 +432,7 @@
     fetchButton.disabled = true;
     urlInput.disabled = true;
     setQualityRadiosDisabled(true);
+    setTrimDisabled(true);
 
     closeEventSource();
     const source = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/events`);
@@ -331,6 +518,9 @@
     startButton.disabled = true;
     previewEl.hidden = true;
     fetchedUrl = "";
+    videoDuration = 0;
+    startSec = 0;
+    endSec = 0;
 
     try {
       const data = await postJson("/api/info", { url }, ERROR_MESSAGES);
@@ -366,9 +556,17 @@
     hideMessage();
     startButton.disabled = true;
 
+    const jobBody = { url: fetchedUrl, height };
+    if (startSec > 0) {
+      jobBody.start_seconds = startSec;
+    }
+    if (endSec < videoDuration) {
+      jobBody.end_seconds = endSec;
+    }
+
     const data = await postJson(
       "/api/jobs",
-      { url: fetchedUrl, height },
+      jobBody,
       JOB_ERROR_MESSAGES,
       202
     );
@@ -397,10 +595,15 @@
     hideMessage();
     urlInput.value = "";
     fetchedUrl = "";
+    videoDuration = 0;
+    startSec = 0;
+    endSec = 0;
+    resetTrimState();
     fetchButton.disabled = false;
     urlInput.disabled = false;
     startButton.disabled = false;
     setQualityRadiosDisabled(false);
+    setTrimDisabled(false);
     urlInput.focus();
   }
 
@@ -412,5 +615,26 @@
   }
   if (resetButton) {
     resetButton.addEventListener("click", handleResetClick);
+  }
+  for (const box of trimBoxes) {
+    if (box) {
+      box.addEventListener("input", handleTrimBoxInput);
+    }
+  }
+  for (const box of trimStartBoxes) {
+    if (box) {
+      box.addEventListener("change", handleTrimStartBoxChange);
+    }
+  }
+  for (const box of trimEndBoxes) {
+    if (box) {
+      box.addEventListener("change", handleTrimEndBoxChange);
+    }
+  }
+  if (trimRangeStart) {
+    trimRangeStart.addEventListener("input", handleTrimStartSlider);
+  }
+  if (trimRangeEnd) {
+    trimRangeEnd.addEventListener("input", handleTrimEndSlider);
   }
 })();

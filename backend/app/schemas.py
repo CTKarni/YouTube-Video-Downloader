@@ -1,6 +1,8 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.config import MAX_VIDEO_DURATION_SECONDS
 
 
 # Request body for fetching metadata and available quality options for a video.
@@ -29,12 +31,29 @@ class InfoResponse(BaseModel):
     qualities: list[QualityOption]
 
 
-# Request body for starting a video download job at a target height.
+# Request body for starting a video download job with optional clip start and end times.
 class JobRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     url: str = Field(min_length=1, max_length=2048)
     height: int = Field(ge=144, le=2160)
+    start_seconds: int | None = Field(
+        default=None, ge=0, le=MAX_VIDEO_DURATION_SECONDS
+    )
+    end_seconds: int | None = Field(
+        default=None, ge=0, le=MAX_VIDEO_DURATION_SECONDS
+    )
+
+    # Ensure any provided start time comes strictly before the end time.
+    @model_validator(mode="after")
+    def check_time_range(self) -> "JobRequest":
+        if (
+            self.start_seconds is not None
+            and self.end_seconds is not None
+            and self.start_seconds >= self.end_seconds
+        ):
+            raise ValueError("The start time must be before the end time.")
+        return self
 
 
 # Response body returning the ID of a newly created download job.

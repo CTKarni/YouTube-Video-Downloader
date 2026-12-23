@@ -23,6 +23,9 @@ MIN_HEIGHT = 144
 # Maximum supported video height in pixels (4K).
 MAX_HEIGHT = 2160
 
+# True = re-encode at the cut points for exact start/end; False = fast cuts that may be a few seconds off.
+EXACT_CUTS = True
+
 
 # Error raised for problems whose message is safe to show to the user.
 class DownloadRefused(Exception):
@@ -252,6 +255,8 @@ def run_download(
     min_free_bytes: int = MIN_FREE_DISK_BYTES,
     info_fetcher=get_video_info,
     ydl_factory=yt_dlp.YoutubeDL,
+    start_seconds: int | None = None,
+    end_seconds: int | None = None,
 ) -> None:
     job_folder = store.job_dir(job_id)
 
@@ -276,6 +281,22 @@ def run_download(
             store.fail(job_id, str(exc))
             return
 
+        # Resolve and check the optional clip range against the video length.
+        clip_range: tuple[int, int] | None = None
+        if start_seconds is not None or end_seconds is not None:
+            duration = response.duration_seconds
+            effective_start = start_seconds or 0
+            effective_end = end_seconds if end_seconds is not None else duration
+            if effective_end > duration:
+                effective_end = duration
+            if effective_start < 0 or effective_start >= effective_end:
+                store.fail(
+                    job_id,
+                    "The start time must be before the end time, and inside the video.",
+                )
+                return
+            clip_range = (effective_start, effective_end)
+
         selected_quality = next(
             (q for q in response.qualities if q.height == height),
             None,
@@ -284,15 +305,21 @@ def run_download(
             store.fail(job_id, "That quality is not available for this video.")
             return
 
-        if (
-            selected_quality.estimated_size_bytes is not None
-            and selected_quality.estimated_size_bytes > max_bytes
-        ):
+        # Scale the size estimate to the clip so checks and progress reflect the trim.
+        estimated_size = selected_quality.estimated_size_bytes
+        if clip_range is not None and estimated_size is not None:
+            estimated_size = int(
+                estimated_size
+                * (clip_range[1] - clip_range[0])
+                / response.duration_seconds
+            )
+
+        if estimated_size is not None and estimated_size > max_bytes:
             store.fail(job_id, "This quality is bigger than the file size limit.")
             return
 
         free = shutil.disk_usage(job_folder).free
-        estimate = selected_quality.estimated_size_bytes or 0
+        estimate = estimated_size or 0
         if free - estimate < min_free_bytes:
             store.fail(job_id, "Not enough free disk space.")
             return
@@ -354,6 +381,15 @@ def run_download(
         options["outtmpl"] = {"default": "%(id)s.%(ext)s"}
         options["progress_hooks"] = [progress_hook]
         options["postprocessor_hooks"] = [postprocessor_hook]
+        if clip_range is not None:
+            clip_start, clip_end = clip_range
+
+            # Return the requested clip range in the structure yt-dlp expects.
+            def _download_ranges(info_dict: dict, ydl: object) -> list[dict[str, int]]:
+                return [{"start_time": clip_start, "end_time": clip_end}]
+
+            options["download_ranges"] = _download_ranges
+            options["force_keyframes_at_cuts"] = EXACT_CUTS
 
         try:
             with ydl_factory(options) as ydl:

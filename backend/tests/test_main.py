@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main_module
-from app.config import HOST
+from app.config import HOST, MAX_VIDEO_DURATION_SECONDS
 from app.downloader import DownloadRefused
 from app.jobs import JobStore
 from app.main import ALLOWED_ORIGINS, check_environment, check_port_free, create_app
@@ -66,10 +66,18 @@ def make_fake_info():
 
 
 def make_fake_runner():
-    runner_calls: list[tuple[str, str, int]] = []
+    runner_calls: list[tuple[str, str, int, int | None, int | None]] = []
 
-    def fake_runner(store: JobStore, job_id: str, url: str, height: int) -> None:
-        runner_calls.append((job_id, url, height))
+    def fake_runner(
+        store: JobStore,
+        job_id: str,
+        url: str,
+        height: int,
+        *,
+        start_seconds: int | None = None,
+        end_seconds: int | None = None,
+    ) -> None:
+        runner_calls.append((job_id, url, height, start_seconds, end_seconds))
 
     return fake_runner, runner_calls
 
@@ -348,7 +356,7 @@ def test_post_jobs_success_normalizes_url_and_starts_runner(tmp_path: Path) -> N
         assert response.status_code == 202
         job_id = response.json()["job_id"]
         assert len(job_id) == 32
-        assert runner_calls == [(job_id, CLEAN, 360)]
+        assert runner_calls == [(job_id, CLEAN, 360, None, None)]
         assert (tmp_path / job_id).is_dir()
 
 
@@ -361,7 +369,7 @@ def test_post_jobs_boundary_heights_accepted(tmp_path: Path, height: int) -> Non
         response = c.post("/api/jobs", json={"url": OK, "height": height})
         assert response.status_code == 202
         job_id = response.json()["job_id"]
-        assert runner_calls == [(job_id, CLEAN, height)]
+        assert runner_calls == [(job_id, CLEAN, height, None, None)]
 
 
 @pytest.mark.parametrize(
@@ -452,6 +460,72 @@ def test_post_jobs_invalid_url_returns_400(tmp_path: Path, bad_url: str) -> None
     with TestClient(application, base_url=BASE) as c:
         response = c.post("/api/jobs", json={"url": bad_url, "height": 360})
         assert response.status_code == 400
+    assert list(tmp_path.iterdir()) == []
+    assert runner_calls == []
+
+
+# Check that optional start and end times are forwarded to the runner when valid.
+@pytest.mark.parametrize(
+    ("extra_fields", "expected_start", "expected_end"),
+    [
+        ({}, None, None),
+        ({"start_seconds": 10, "end_seconds": 40}, 10, 40),
+        ({"end_seconds": 40}, None, 40),
+        ({"start_seconds": 10}, 10, None),
+        (
+            {"start_seconds": 0, "end_seconds": MAX_VIDEO_DURATION_SECONDS},
+            0,
+            MAX_VIDEO_DURATION_SECONDS,
+        ),
+    ],
+)
+def test_post_jobs_valid_time_ranges(
+    tmp_path: Path,
+    extra_fields: dict,
+    expected_start: int | None,
+    expected_end: int | None,
+) -> None:
+    fake_runner, runner_calls = make_fake_runner()
+    application = make_app(make_store(tmp_path), download_runner=fake_runner)
+
+    with TestClient(application, base_url=BASE) as c:
+        response = c.post(
+            "/api/jobs", json={"url": OK, "height": 360, **extra_fields}
+        )
+        assert response.status_code == 202
+        job_id = response.json()["job_id"]
+        assert runner_calls == [(job_id, CLEAN, 360, expected_start, expected_end)]
+
+
+# Check that invalid time values and out-of-order ranges return 422 without starting a job.
+@pytest.mark.parametrize(
+    ("extra_fields", "expected_message"),
+    [
+        ({"start_seconds": -1}, None),
+        ({"end_seconds": -1}, None),
+        ({"start_seconds": 30, "end_seconds": 30}, "The start time must be before the end time."),
+        ({"start_seconds": 0, "end_seconds": 0}, "The start time must be before the end time."),
+        ({"start_seconds": 40, "end_seconds": 10}, "The start time must be before the end time."),
+        ({"start_seconds": "abc"}, None),
+        ({"end_seconds": "abc"}, None),
+        ({"start_seconds": MAX_VIDEO_DURATION_SECONDS + 1}, None),
+        ({"end_seconds": MAX_VIDEO_DURATION_SECONDS + 1}, None),
+    ],
+)
+def test_post_jobs_invalid_time_ranges_return_422(
+    tmp_path: Path, extra_fields: dict, expected_message: str | None
+) -> None:
+    fake_runner, runner_calls = make_fake_runner()
+    application = make_app(make_store(tmp_path), download_runner=fake_runner)
+
+    with TestClient(application, base_url=BASE) as c:
+        response = c.post(
+            "/api/jobs", json={"url": OK, "height": 360, **extra_fields}
+        )
+        assert response.status_code == 422
+        if expected_message is not None:
+            messages = [err["msg"] for err in response.json()["detail"]]
+            assert any(expected_message in msg for msg in messages)
     assert list(tmp_path.iterdir()) == []
     assert runner_calls == []
 

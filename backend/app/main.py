@@ -173,7 +173,15 @@ def create_app(
         except TooManyJobs as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
 
-        background.add_task(download_runner, job_store, job_id, clean_url, body.height)
+        background.add_task(
+            download_runner,
+            job_store,
+            job_id,
+            clean_url,
+            body.height,
+            start_seconds=body.start_seconds,
+            end_seconds=body.end_seconds,
+        )
         return JobCreated(job_id=job_id)
 
     # Stream job progress updates for a download job via Server-Sent Events.
