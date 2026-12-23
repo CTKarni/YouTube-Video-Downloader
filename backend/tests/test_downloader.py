@@ -1114,3 +1114,46 @@ def test_run_download_scales_estimate_for_progress(tmp_path: Path) -> None:
     assert snapshots[0] is not None
     assert snapshots[0].status == "downloading"
     assert snapshots[0].percent == 50.0
+
+
+# 38. run_download fails when the finished output file is empty
+def test_run_download_empty_output_file(tmp_path: Path) -> None:
+    store = JobStore(downloads_dir=tmp_path, max_concurrent=5, clock=FakeClock())
+    job_id = store.create_job()
+
+    def behaviour(ydl: object, urls: list[str]) -> None:
+        (Path(ydl.opts["paths"]["home"]) / "aqz-KE-bpKQ.mkv").write_bytes(b"")
+
+    fake_cls = make_ydl(behaviour)
+    run_download(store, job_id, URL, 360, info_fetcher=fake_info, ydl_factory=fake_cls)
+
+    progress = store.get_progress(job_id)
+    assert progress is not None
+    assert progress.status == "failed"
+    assert (
+        progress.message
+        == "The download produced an empty file. Try another quality, or download the full video and trim it in your editor."
+    )
+    assert store.get_file(job_id) is None
+    assert not store.job_dir(job_id).exists()
+
+
+# 39. run_download finishes normally when the output file is non-empty
+def test_run_download_non_empty_output_file_finishes(tmp_path: Path) -> None:
+    store = JobStore(downloads_dir=tmp_path, max_concurrent=5, clock=FakeClock())
+    job_id = store.create_job()
+
+    def behaviour(ydl: object, urls: list[str]) -> None:
+        (Path(ydl.opts["paths"]["home"]) / "aqz-KE-bpKQ.mkv").write_bytes(b"x" * 10)
+
+    fake_cls = make_ydl(behaviour)
+    run_download(store, job_id, URL, 360, info_fetcher=fake_info, ydl_factory=fake_cls)
+
+    progress = store.get_progress(job_id)
+    assert progress is not None
+    assert progress.status == "finished"
+    assert progress.percent == 100.0
+    assert progress.filename == "Big Buck Bunny 4K.mkv"
+    file_info = store.get_file(job_id)
+    assert file_info is not None
+    assert file_info[0].is_file()

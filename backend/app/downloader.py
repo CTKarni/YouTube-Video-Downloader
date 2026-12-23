@@ -410,6 +410,14 @@ def run_download(
             store.fail(job_id, "The download finished but no video file was found.")
             return
 
+        # Reject empty output files before finishing the job.
+        if output.stat().st_size == 0:
+            store.fail(
+                job_id,
+                "The download produced an empty file. Try another quality, or download the full video and trim it in your editor.",
+            )
+            return
+
         if output.stat().st_size > max_bytes:
             store.fail(job_id, "The finished file is bigger than the size limit.")
             return
